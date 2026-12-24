@@ -14,6 +14,7 @@ An Android app for surveying-style point capture with an **external GNSS receive
 - OpenStreetMap background; zooms to your position on the first fix.
 - **Dots** are recorded points. The **ring** shows the fix quality: **green** = RTK fixed, **orange** = RTK float, **gray** = anything else (GPS/DGPS).
 - The **fill color** of a dot shows the **recording period** it belongs to. It changes each time you start a new recording (cycles through 9 colors).
+- The **MAP** button (right side) chooses the background map: Esri street, imagery or topo; OpenStreetMap; OpenTopoMap; CARTO Light; USGS imagery or topo (US only); your own `{z}/{x}/{y}` tile URL; or **None** (blank background, no internet needed). The map credit is shown along the bottom edge.
 - A **scale bar** sits at the bottom left. It shows metres, or feet if the sensor height unit is ft or ftUS.
 - **Plus sign (+)** = the weighted average of a recording where the antenna stayed put (see [Averaging](#averaging-stationary-recordings)).
 - **Black outer ring** = a point you marked with MARK. The newest point is drawn larger while recording.
@@ -108,7 +109,7 @@ Libraries: [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-andr
 ## Limitations
 
 - Recording continues while you switch between the map and Settings, but there is **no background service**: the screen is kept on while the app is open, and locking the phone or leaving the app may stop recording.
-- Map tiles need internet (previously viewed tiles are cached). Recording and logging work offline except for NTRIP.
+- Map tiles need internet (previously viewed tiles are cached), except for the **None** background. The tile providers have their own usage terms (the OpenStreetMap tile server in particular is not meant for heavy use); check them before using a map commercially. Recording and logging work offline except for NTRIP.
 - **BLE** receivers must expose a UART-style GATT service: Nordic UART, HM-10 style (FFE0/FFE1), u-blox SPS, or any service with one notify and one write characteristic. BLE throughput is lower than classic Bluetooth or USB; if RTK corrections seem to lag, use USB or classic Bluetooth.
 - To keep the map fast, a new dot is drawn only after you move about 1 cm or the fix type changes. The CSV still gets every fix.
 - The app does not run on-device compile checks or unit tests yet. Treat it as a starting point.
@@ -138,3 +139,4 @@ docs/                  mockup screens used in this README
 | Fix stays GPS, never RTK | Check the receiver accepts RTCM3 on the same port, and that NTRIP shows *streaming* |
 | Network/VRS mountpoint gives no data | Make sure GGA output is enabled; the app sends it to the caster every 10 s |
 | DXF in the wrong place | Remove it, set the correct coordinate system, re-import |
+| Map tiles say "access blocked" | The OpenStreetMap servers refuse some apps. Pick another background with the **MAP** button (Esri or USGS work well), or choose **None**. The app sends its own User-Agent and uses a fresh tile cache |
