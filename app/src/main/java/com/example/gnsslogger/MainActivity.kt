@@ -23,7 +23,9 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.*
 import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
@@ -46,6 +48,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var rec: Button
     private lateinit var poleBtn: Button
+    private lateinit var attrib: TextView
     private val ticker = Handler(Looper.getMainLooper())
     private val tick = object : Runnable { override fun run() { Session.sampleRates(); refresh(); ticker.postDelayed(this, 1000) } }
     private lateinit var llText: TextView
@@ -69,9 +72,9 @@ class MainActivity : Activity() {
         super.onCreate(b)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val cfg = Configuration.getInstance()
-        cfg.userAgentValue = packageName
+        cfg.userAgentValue = "GnssRtkLogger/1.0 (Android ${Build.VERSION.RELEASE}; survey data logger)"
         val base = File(getExternalFilesDir(null), "osmdroid")
-        cfg.osmdroidBasePath = base; cfg.osmdroidTileCache = File(base, "tiles")
+        cfg.osmdroidBasePath = base; cfg.osmdroidTileCache = File(base, "tiles_v2")
 
         val root = FrameLayout(this)
         map = MapView(this).apply {
@@ -126,6 +129,16 @@ class MainActivity : Activity() {
         fit.setOnClickListener { zoomExtents(false) }
         fit.setOnLongClickListener { zoomExtents(true); true }
         root.addView(fit, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(150); rightMargin = dp(12) })
+        val mapBtn = circle("MAP", Color.DKGRAY, 52, 11f)   // choose the background map
+        mapBtn.setOnClickListener { showBasemapDialog() }
+        root.addView(mapBtn, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(210); rightMargin = dp(12) })
+        attrib = TextView(this).apply {
+            textSize = 9f; setTextColor(Color.DKGRAY); setBackgroundColor(Color.argb(170, 255, 255, 255))
+            gravity = Gravity.CENTER; setPadding(dp(6), dp(1), dp(6), dp(1)); setSingleLine()
+            ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE
+        }
+        root.addView(attrib, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        applyBasemap(getSharedPreferences("cfg", Context.MODE_PRIVATE).getInt("basemap", 0))
         setContentView(root)
 
         rec.setOnClickListener {
@@ -313,6 +326,47 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---- background maps ----
+    private fun applyBasemap(idx: Int) {
+        val b = BASEMAPS[idx.coerceIn(0, BASEMAPS.size - 1)]
+        val tiles = map.overlayManager.tilesOverlay
+        val tpl = if (b.tpl == "") getSharedPreferences("cfg", Context.MODE_PRIVATE).getString("customTiles", "") ?: "" else b.tpl
+        if (tpl == null || tpl.isEmpty()) {          // "None" (or custom URL not set yet): blank background, no tiles loaded
+            tiles.isEnabled = false
+            map.setBackgroundColor(Color.rgb(250, 250, 250))
+            attrib.visibility = View.GONE
+        } else {
+            tiles.isEnabled = true
+            map.setTileSource(TemplateTileSource(b.name, tpl, b.maxZoom, b.attrib, b.ext))
+            attrib.text = b.attrib
+            attrib.visibility = if (b.attrib.isEmpty()) View.GONE else View.VISIBLE
+        }
+        map.invalidate()
+    }
+
+    private fun showBasemapDialog() {
+        val p = getSharedPreferences("cfg", Context.MODE_PRIVATE)
+        AlertDialog.Builder(this).setTitle("Background map")
+            .setSingleChoiceItems(BASEMAPS.map { it.name }.toTypedArray(), p.getInt("basemap", 0)) { d, which ->
+                d.dismiss()
+                if (BASEMAPS[which].tpl == "") askCustomTiles(which)
+                else { p.edit().putInt("basemap", which).apply(); applyBasemap(which) }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun askCustomTiles(idx: Int) {
+        val p = getSharedPreferences("cfg", Context.MODE_PRIVATE)
+        val e = EditText(this).apply { setText(p.getString("customTiles", "https://")); setSingleLine(); setSelectAllOnFocus(true) }
+        AlertDialog.Builder(this).setTitle("Custom tile URL")
+            .setMessage("Use {z}, {x} and {y}, for example https://myserver/tiles/{z}/{x}/{y}.png")
+            .setView(e).setPositiveButton("OK") { _, _ ->
+                val t = e.text.toString().trim()
+                if (t.contains("{z}") && t.contains("{x}") && t.contains("{y}")) {
+                    p.edit().putString("customTiles", t).putInt("basemap", idx).apply(); applyBasemap(idx)
+                } else Toast.makeText(this, "The URL must contain {z}, {x} and {y}", Toast.LENGTH_LONG).show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
     private fun startBlink() {
         if (blink != null) return
         blink = ValueAnimator.ofFloat(1f, 0.25f).apply {
@@ -443,4 +497,34 @@ class StatusIcon(ctx: Context, private val kind: Int) : View(ctx) {
         }
         c.restore()
     }
+}
+
+/** One entry of the background map list. tpl: null = no map, "" = user-entered URL, otherwise an XYZ URL template. */
+class Basemap(val name: String, val tpl: String?, val maxZoom: Int, val attrib: String, val ext: String = ".png")
+
+private const val ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/"
+private const val USGS = "https://basemap.nationalmap.gov/arcgis/rest/services/"
+private const val USGS_ATTR = "Source: U.S. Geological Survey, The National Map"
+
+val BASEMAPS = listOf(
+    Basemap("Esri World Street Map", ESRI + "World_Street_Map/MapServer/tile/{z}/{y}/{x}", 19, "Source: Esri, HERE, Garmin, USGS, OpenStreetMap contributors", ".jpg"),
+    Basemap("Esri World Imagery (satellite)", ESRI + "World_Imagery/MapServer/tile/{z}/{y}/{x}", 19, "Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community", ".jpg"),
+    Basemap("Esri World Topo", ESRI + "World_Topo_Map/MapServer/tile/{z}/{y}/{x}", 19, "Source: Esri, HERE, Garmin, FAO, NOAA, USGS, OpenStreetMap contributors", ".jpg"),
+    Basemap("OpenStreetMap", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", 19, "\u00A9 OpenStreetMap contributors"),
+    Basemap("OpenTopoMap", "https://a.tile.opentopomap.org/{z}/{x}/{y}.png", 17, "\u00A9 OpenTopoMap (CC-BY-SA), OpenStreetMap contributors"),
+    Basemap("CARTO Light", "https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png", 19, "\u00A9 OpenStreetMap contributors \u00A9 CARTO"),
+    Basemap("USGS Imagery (US only)", USGS + "USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", 18, USGS_ATTR, ".jpg"),
+    Basemap("USGS Topo (US only)", USGS + "USGSTopo/MapServer/tile/{z}/{y}/{x}", 16, USGS_ATTR, ".jpg"),
+    Basemap("USGS Imagery + Topo (US only)", USGS + "USGSImageryTopo/MapServer/tile/{z}/{y}/{x}", 18, USGS_ATTR, ".jpg"),
+    Basemap("Custom tile URL...", "", 19, ""),
+    Basemap("None (blank, works offline)", null, 0, "")
+)
+
+/** Tile source from a URL template with {z}, {x}, {y} (covers both z/x/y and z/y/x servers). */
+class TemplateTileSource(name: String, private val tpl: String, maxZoom: Int, attribution: String, ext: String) :
+    OnlineTileSourceBase(name, 0, maxZoom, 256, ext, arrayOf(tpl), attribution) {
+    override fun getTileURLString(pMapTileIndex: Long): String =
+        tpl.replace("{z}", MapTileIndex.getZoom(pMapTileIndex).toString())
+            .replace("{x}", MapTileIndex.getX(pMapTileIndex).toString())
+            .replace("{y}", MapTileIndex.getY(pMapTileIndex).toString())
 }
